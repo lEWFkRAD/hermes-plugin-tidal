@@ -27,13 +27,31 @@ Playback runs on the machine Hermes runs on, through a local `mpv` process —
 TIDAL has no remote-device API like Spotify Connect, so there is no way to
 play on a phone or speaker from here.
 
+## Install (Hermes Agent 1.0+)
+
+Install from the Hermes Plugin Catalog / Hermes Market:
+
+```bash
+hermes plugins install tidal --enable
+```
+
+Or open the Hermes Market install link in Hermes Desktop:
+`hermes://plugin/install?name=tidal`
+
+Hermes PM installs the bounded `tidalapi>=0.8.11,<0.9` dependency declared in
+`plugin.yaml` and `pyproject.toml` automatically upon consent (run
+`hermes pm repair` if the environment needs repair).
+
 ## Requirements
 
-- Hermes Agent >= 0.21.6
+- Hermes Agent >= 0.21.6 (including Hermes Agent 1.0+)
 - A TIDAL subscription (any tier)
-- `mpv` installed on the machine (playback only; search/library tools work without it)
-- Linux or macOS for playback (the player talks to mpv over a Unix socket)
-- Python dependency: `tidalapi>=0.8.11,<0.9` (declared in `pyproject.toml`)
+- `mpv` installed on the machine (playback only; search/library tools work without it).
+  Auto-discovered on `PATH` as well as standard Homebrew (`/opt/homebrew/bin/mpv`)
+  and Linux system paths, or configurable via `mpv_path`
+- Linux or macOS for playback (`platforms: [linux, macos]`; the player talks to
+  `mpv` over a Unix domain socket)
+- Python dependency: `tidalapi>=0.8.11,<0.9` (declared in `plugin.yaml` and `pyproject.toml`)
 
 ## Login
 
@@ -59,12 +77,22 @@ hermes tidal logout
 Tools stay hidden until a login exists: the toolset's availability check
 only passes when a saved session is present.
 
-## Quality
+## Configuration
 
-The plugin manifest declares one config option, `quality`
-(`low | high | lossless | hi_res`, default `high`) — the ceiling for
-streamed audio. `lossless` / `hi_res` need a HiFi Plus tier and enough
-bandwidth.
+Configure the plugin via the terminal editor or Hermes Desktop **Settings → Plugins**:
+
+```bash
+hermes plugins config tidal
+```
+
+Declared `config_schema` options:
+
+- `quality` (`low | high | lossless | hi_res`, default `high`) — ceiling for
+  streamed audio (`lossless` / `hi_res` need a HiFi Plus tier and enough bandwidth).
+- `mpv_path` (default `""`) — optional explicit path to the `mpv` binary when
+  packaged Hermes runs with a restricted `PATH`.
+- `default_volume` (integer `0–130`, default `70`) — initial `mpv` volume when
+  starting playback.
 
 ## Notes
 
@@ -72,7 +100,10 @@ bandwidth.
   library; it is not affiliated with or endorsed by TIDAL.
 - Author: lewfkrad (built by Hermes on the author's laptop).
 
-Login requires an interactive terminal and keeps PKCE state in memory.
-Session files have owner-only POSIX permissions; Windows privacy follows the
-profile directory ACL. Player state and its socket use the same profile directory.
-Older shared sessions are not imported across profiles; log in in each profile.
+Login requires an interactive terminal, fails fast without hanging in cron,
+gateway, or unattended runs, and keeps PKCE state in memory. Durable state and
+session tokens live in `plugins.plugin_storage.plugin_data_dir("tidal")`
+(`<HERMES_HOME>/plugin-data/tidal/`). Session files have owner-only POSIX
+permissions (`0600`); Windows privacy follows the profile directory ACL. Player
+state and its socket use the same profile directory. Older shared sessions are
+not imported across profiles; log in in each profile.

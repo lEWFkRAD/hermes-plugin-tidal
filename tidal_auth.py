@@ -1,15 +1,75 @@
 """Profile-local TIDAL authentication using interactive PKCE paste-back login."""
 from __future__ import annotations
+
 import os
 import sys
-from hermes_constants import get_hermes_home
+from pathlib import Path
 
-def _session_dir():
-    return get_hermes_home() / "plugin-data" / "tidal"
+try:
+    from hermes_constants import get_hermes_home as _default_get_hermes_home
+except ImportError:  # pragma: no cover - standalone test fallback
+    def _default_get_hermes_home() -> Path:
+        raw = os.environ.get("HERMES_HOME", "").strip()
+        if raw:
+            return Path(os.path.expanduser(os.path.expandvars(raw)))
+        if sys.platform == "win32":
+            local_app = os.environ.get("LOCALAPPDATA", "").strip()
+            base = Path(local_app) if local_app else Path.home() / "AppData" / "Local"
+            return base / "hermes"
+        return Path.home() / ".hermes"
 
 
-def _session_file():
+get_hermes_home = _default_get_hermes_home
+
+
+def _session_dir() -> Path:
+    return Path(get_hermes_home()) / "plugin-data" / "tidal"
+
+
+def _ensure_session_dir() -> Path:
+    """Create the profile-scoped plugin-data dir via Hermes plugin_storage when available."""
+    target = _session_dir()
+    try:
+        import hermes_constants as _hc
+        from plugins.plugin_storage import plugin_data_dir
+
+        if Path(_hc.get_hermes_home()) == Path(get_hermes_home()):
+            return Path(plugin_data_dir("tidal"))
+    except ImportError:
+        pass
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def _session_file() -> Path:
     return _session_dir() / "session.json"
+
+
+def _is_unattended_environment() -> bool:
+    """Return True during cron, gateway, or explicitly unattended runs (Catalog Rule 12)."""
+    if os.environ.get("HERMES_CRON_JOB_ID", "").strip():
+        return True
+    if os.environ.get("HERMES_UNATTENDED", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if os.environ.get("HERMES_GATEWAY_PROCESS", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    try:
+        from cron.execution_identity import current_cron_execution
+
+        if current_cron_execution() is not None:
+            return True
+    except Exception:
+        pass
+    try:
+        from hermes_cli.plugin_session import session_source, turn_origin
+
+        if turn_origin() is not None:
+            return True
+        if session_source() in ("cron", "oneshot", "background"):
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _new_session():
@@ -18,7 +78,7 @@ def _new_session():
 
 
 def _save_session(session):
-    _session_dir().mkdir(parents=True, exist_ok=True)
+    _ensure_session_dir()
     # Protect the file before tidalapi writes tokens, including an existing file.
     fd = os.open(_session_file(), os.O_WRONLY | os.O_CREAT, 0o600)
     os.close(fd)
@@ -57,7 +117,7 @@ def auth_status() -> dict:
 
 def device_login(printer=print) -> bool:
     """Open a PKCE URL and paste the redirect back into the interactive CLI."""
-    if not sys.stdin or not sys.stdin.isatty():
+    if _is_unattended_environment() or not sys.stdin or not sys.stdin.isatty():
         printer("Run 'hermes tidal login' in an interactive terminal to paste the redirect URL.")
         return False
     s = _new_session()

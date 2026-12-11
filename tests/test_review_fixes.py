@@ -144,6 +144,64 @@ class TidalReviewTests(unittest.TestCase):
         with patch.object(self.auth, "_new_session", return_value=session):
             self.assertIs(self.auth.load_session(), session)
 
+    def test_unattended_cron_or_gateway_login_fails_cleanly_even_with_tty(self):
+        for env_key in ("HERMES_CRON_JOB_ID", "HERMES_UNATTENDED", "HERMES_GATEWAY_PROCESS"):
+            with self.subTest(env_key=env_key):
+                with patch.dict(os.environ, {env_key: "1"}, clear=False), \
+                     patch.object(sys, "stdin", Mock(isatty=lambda: True)), \
+                     patch.object(self.auth, "_new_session") as session:
+                    self.assertFalse(self.auth.device_login(printer=lambda s: None))
+                    session.assert_not_called()
+
+    def test_ensure_session_dir_uses_plugin_storage_when_available(self):
+        target = self.home / "alpha" / "plugin-data" / "tidal"
+        constants = types.ModuleType("hermes_constants")
+        constants.get_hermes_home = lambda: self.home / "alpha"
+        plugin_storage = types.ModuleType("plugins.plugin_storage")
+        plugin_storage.plugin_data_dir = Mock(side_effect=lambda name: (target.mkdir(parents=True, exist_ok=True) or target))
+        plugins_pkg = types.ModuleType("plugins")
+        plugins_pkg.plugin_storage = plugin_storage
+        with patch.dict(sys.modules, {
+            "hermes_constants": constants,
+            "plugins": plugins_pkg,
+            "plugins.plugin_storage": plugin_storage,
+        }):
+            result = self.auth._ensure_session_dir()
+        plugin_storage.plugin_data_dir.assert_called_once_with("tidal")
+        self.assertEqual(result, target)
+
+    def test_mpv_bin_respects_configured_mpv_path_and_reports_missing_clearly(self):
+        fake_mpv = self.home / "custom-mpv"
+        fake_mpv.write_text("stub")
+        if os.name == "posix":
+            fake_mpv.chmod(0o755)
+        with patch.object(
+            self.player,
+            "plugin_settings",
+            return_value={"quality": "lossless", "mpv_path": str(fake_mpv), "default_volume": 85},
+        ):
+            self.assertEqual(self.player._mpv_bin(), str(fake_mpv))
+
+        missing = self.home / "no-such-mpv"
+        with patch.object(
+            self.player,
+            "plugin_settings",
+            return_value={"quality": "high", "mpv_path": str(missing), "default_volume": 70},
+        ):
+            with self.assertRaises(self.player.PlayerError) as ctx:
+                self.player._mpv_bin()
+            self.assertIn("hermes plugins config tidal", str(ctx.exception))
+
+    def test_cli_registration_and_status_logout_handlers(self):
+        ctx = Mock()
+        self.plugin.register(ctx)
+        ctx.register_cli_command.assert_called_once()
+        cli_kwargs = ctx.register_cli_command.call_args.kwargs
+        self.assertEqual(cli_kwargs["name"], "tidal")
+        cli_mod = sys.modules["review_tidal.tidal_cli"]
+        with patch.object(cli_mod, "device_login", return_value=False):
+            self.assertEqual(cli_mod.handle_cli(types.SimpleNamespace(action="login")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -79,7 +79,27 @@ def _h_state(session: Any, args: dict) -> str:
     return tool_result(tidal_player.get_state())
 
 
+def _apply_configured_quality(session: Any) -> str:
+    quality = tidal_player.plugin_settings()["quality"]
+    try:
+        import tidalapi
+
+        quality_map = {
+            "low": getattr(tidalapi.Quality, "low_96k", None),
+            "high": getattr(tidalapi.Quality, "high_320k", None),
+            "lossless": getattr(tidalapi.Quality, "high_lossless", None),
+            "hi_res": getattr(tidalapi.Quality, "hi_res_lossless", None),
+        }
+        chosen = quality_map.get(quality)
+        if chosen is not None and hasattr(session, "config"):
+            session.config.quality = chosen
+    except Exception:
+        pass
+    return quality
+
+
 def _h_play(session: Any, args: dict) -> str:
+    quality = _apply_configured_quality(session)
     if args.get("track_id") is not None:
         url, title = _stream_url(session, _int(args["track_id"], 0))
     elif args.get("playlist_id"):
@@ -98,8 +118,8 @@ def _h_play(session: Any, args: dict) -> str:
         url, title = _stream_url(session, tracks[idx].id)
     else:
         raise TidalToolError("play needs one of: track_id, playlist_id, album_id")
-    state = tidal_player.play_url(url, title=title)
-    return tool_result({"playing": True, "title": state["title"]})
+    state = tidal_player.play_url(url, title=title, quality=quality)
+    return tool_result({"playing": True, "title": state["title"], "quality": quality})
 
 
 def _h_pause(session: Any, args: dict) -> str:
